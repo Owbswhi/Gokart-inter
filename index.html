@@ -9,116 +9,258 @@
 <link rel="icon" href="icono-192.png">
 <link rel="apple-touch-icon" href="icono-192.png">
 <!--
-  Tablero del gokart
-  - Velocidad: GPS del teléfono
-  - RPM e inclinación: ESP32 "GoKart" por Bluetooth
-  Debe abrirse desde HTTPS (por ejemplo GitHub Pages) y en Chrome para Android:
-  el GPS del navegador y Web Bluetooth no funcionan en páginas http.
+  Tablero del gokart, estilo carro
+  - Mitad 1: tacómetro de aguja (RPM del ESP32) con la velocidad al centro (GPS del teléfono)
+  - Mitad 2: inclinación lateral y frontal (MPU6050 del ESP32)
+  - Grabar una salida y descargarla para Excel (CSV)
+  Se abre desde HTTPS en Chrome para Android (GPS y Web Bluetooth lo requieren).
 -->
 <style>
-  :root { --verde:#3ddc84; --amarillo:#ffc400; --rojo:#ff3b30; --gris:#8e8e93; }
+  :root { --verde:#3ddc84; --amarillo:#ffc400; --rojo:#ff3b30; --gris:#8e8e93; --fondo:#0b0b0d; }
   * { box-sizing:border-box; }
-  body { margin:0; background:#000; color:#fff; font-family:system-ui,sans-serif;
-         height:100vh; display:flex; flex-direction:column; user-select:none; }
-  header { display:flex; justify-content:space-between; align-items:center; padding:8px 12px; font-size:14px; color:var(--gris); }
-  header button { font-size:15px; padding:8px 14px; border:0; border-radius:10px; background:#1c1c1e; color:#fff; }
-  .punto { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--rojo); margin-right:6px; }
+  html, body { margin:0; height:100%; background:#000; color:#fff; font-family:system-ui,sans-serif; user-select:none; overflow:hidden; }
+  body { display:flex; flex-direction:column; }
+
+  header { display:flex; align-items:center; gap:8px; padding:6px 10px; font-size:13px; color:var(--gris); flex-wrap:wrap; }
+  header .estado { display:flex; gap:14px; flex:1; }
+  .punto { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--rojo); margin-right:5px; }
   .punto.ok { background:var(--verde); }
-  main { flex:1; display:grid; gap:10px; padding:10px; grid-template-columns:1fr 1fr; grid-template-rows:auto auto 1fr; }
-  .tarjeta { background:#111; border-radius:16px; padding:10px; text-align:center; }
-  .etiqueta { font-size:13px; color:var(--gris); letter-spacing:.05em; text-transform:uppercase; }
-  #velTarjeta { grid-column:1 / 3; }
-  #vel { font-size:min(30vw,26vh); font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
-  #rpmTarjeta { grid-column:1 / 3; }
-  #rpm { font-size:min(14vw,12vh); font-weight:700; font-variant-numeric:tabular-nums; }
-  .barra { height:18px; background:#222; border-radius:9px; overflow:hidden; margin-top:6px; }
-  #rpmBarra { height:100%; width:0; background:var(--verde); transition:width .1s; }
-  canvas { width:100%; max-height:22vh; }
-  .num { font-size:min(8vw,6vh); font-weight:700; font-variant-numeric:tabular-nums; }
-  .chico { font-size:13px; color:var(--gris); }
-  footer { display:flex; justify-content:space-around; padding:6px 10px 12px; font-size:14px; color:var(--gris); }
-  footer b { color:#fff; font-size:18px; }
-  footer button { font-size:14px; padding:6px 12px; border:0; border-radius:10px; background:#1c1c1e; color:#fff; }
-  @media (orientation: landscape) {
-    main { grid-template-columns:1.4fr 1fr 1fr; grid-template-rows:1fr 1fr; }
-    #velTarjeta { grid-column:1; grid-row:1 / 3; display:flex; flex-direction:column; justify-content:center; }
-    #rpmTarjeta { grid-column:2 / 4; grid-row:1; }
-    #vel { font-size:min(20vw,45vh); }
+  button { font:inherit; font-size:14px; padding:8px 12px; border:0; border-radius:10px; background:#1c1c1e; color:#fff; }
+  #btnGrabar.grabando { background:var(--rojo); }
+  #btnGrabar.grabando::before { content:''; display:inline-block; width:8px; height:8px; border-radius:50%; background:#fff; margin-right:6px; animation:parpadeo 1s infinite; }
+  @keyframes parpadeo { 50% { opacity:.2; } }
+
+  main { flex:1; display:flex; min-height:0; }
+  .mitad { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; padding:6px; }
+  #mitadTaco { justify-content:center; align-items:center; }
+  #taco { width:100%; height:100%; display:block; }
+
+  #mitadAngulos { gap:8px; }
+  .angulo { flex:1; display:flex; align-items:center; background:var(--fondo); border-radius:18px; padding:6px 12px; min-height:0; }
+  .angulo canvas { flex:1.3; height:100%; min-width:0; display:block; }
+  .angulo .datos { flex:1; text-align:center; }
+  .etiqueta { font-size:12px; color:var(--gris); letter-spacing:.06em; text-transform:uppercase; }
+  .grados { font-size:min(11vw,11vh); font-weight:700; font-variant-numeric:tabular-nums; line-height:1.1; }
+  .max { font-size:12px; color:var(--gris); }
+
+  footer { display:flex; justify-content:space-around; align-items:center; padding:4px 10px 10px; font-size:13px; color:var(--gris); }
+  footer b { color:#fff; font-size:16px; font-variant-numeric:tabular-nums; }
+
+  @media (orientation: portrait) {
+    main { flex-direction:column; }
+    #mitadAngulos { flex:0.9; }
   }
 </style>
 </head>
 <body>
 <header>
-  <span><span id="ptGps" class="punto"></span>GPS <span id="txtGps">sin señal</span></span>
-  <span><span id="ptBle" class="punto"></span><span id="txtBle">kart desconectado</span></span>
+  <div class="estado">
+    <span><span id="ptGps" class="punto"></span>GPS <span id="txtGps">sin señal</span></span>
+    <span><span id="ptBle" class="punto"></span><span id="txtBle">kart desconectado</span></span>
+  </div>
   <button id="btnConectar">Conectar kart</button>
+  <button id="btnGrabar">Grabar</button>
+  <button id="btnExcel">Excel</button>
 </header>
 
 <main>
-  <section class="tarjeta" id="velTarjeta">
-    <div class="etiqueta">Velocidad</div>
-    <div id="vel">0</div>
-    <div class="chico">km/h</div>
+  <section class="mitad" id="mitadTaco">
+    <canvas id="taco"></canvas>
   </section>
 
-  <section class="tarjeta" id="rpmTarjeta">
-    <div class="etiqueta">RPM</div>
-    <div id="rpm">0</div>
-    <div class="barra"><div id="rpmBarra"></div></div>
-  </section>
-
-  <section class="tarjeta">
-    <div class="etiqueta">Inclinación lateral</div>
-    <canvas id="cvRoll" width="300" height="160"></canvas>
-    <div class="num" id="roll">0°</div>
-  </section>
-
-  <section class="tarjeta">
-    <div class="etiqueta">Inclinación frontal</div>
-    <canvas id="cvPitch" width="300" height="160"></canvas>
-    <div class="num" id="pitch">0°</div>
+  <section class="mitad" id="mitadAngulos">
+    <div class="angulo">
+      <canvas id="cvRoll"></canvas>
+      <div class="datos">
+        <div class="etiqueta">Lateral</div>
+        <div class="grados" id="roll">0°</div>
+        <div class="max">máx <span id="rollMax">0°</span></div>
+      </div>
+    </div>
+    <div class="angulo">
+      <canvas id="cvPitch"></canvas>
+      <div class="datos">
+        <div class="etiqueta">Frontal</div>
+        <div class="grados" id="pitch">0°</div>
+        <div class="max">máx <span id="pitchMax">0°</span></div>
+      </div>
+    </div>
   </section>
 </main>
 
 <footer>
-  <span>Vel. máx <b id="velMax">0</b></span>
+  <span>Vel. máx <b id="velMax">0</b> km/h</span>
   <span>RPM máx <b id="rpmMax">0</b></span>
-  <span>Incl. máx <b id="rollMax">0°</b></span>
-  <button id="btnBorrar">Borrar</button>
+  <span id="txtGrab">sin grabar</span>
+  <button id="btnBorrar">Borrar máx.</button>
 </footer>
 
 <script>
 // ---------- Ajustes ----------
 const UUID_SERVICIO = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 const UUID_DATOS    = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
-const RPM_TOPE      = 4500;   // final de la barra
+const RPM_TOPE      = 5000;   // final de la carátula
 const RPM_AMARILLO  = 3200;   // los clones GX traen gobernador cerca de 3600
 const RPM_ROJO      = 3800;
-const INCL_ALERTA   = 20;     // grados: marca en rojo arriba de esto
+const INCL_ALERTA   = 20;     // grados: el dibujo se pone rojo arriba de esto
+const MUESTRAS_SEG  = 5;      // filas por segundo al grabar
 
 const $ = id => document.getElementById(id);
-let velMax = 0, rpmMax = 0, rollMax = 0;
+
+// Estado actual (lo que se dibuja y se graba)
+const ahora = { vel: 0, rpm: 0, roll: 0, pitch: 0, lat: null, lon: null, prec: null };
+const maximos = { vel: 0, rpm: 0, roll: 0, pitch: 0 };
+let rpmMostrada = 0;          // la aguja se mueve suave hacia ahora.rpm
+
+// ---------- Lienzos nítidos en cualquier pantalla ----------
+function ajustarLienzo(cv) {
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width * d)), h = Math.max(1, Math.round(r.height * d));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const c = cv.getContext('2d');
+  c.setTransform(d, 0, 0, d, 0, 0);
+  return { c, w: r.width, h: r.height };
+}
+
+// ---------- Tacómetro ----------
+const ANG_INI = Math.PI * 0.75, ANG_FIN = Math.PI * 2.25;          // 270° de carátula
+const angRpm = rpm => ANG_INI + (Math.min(rpm, RPM_TOPE) / RPM_TOPE) * (ANG_FIN - ANG_INI);
+
+function dibujarTaco() {
+  const { c, w, h } = ajustarLienzo($('taco'));
+  const cx = w / 2, cy = h / 2 + Math.min(w, h) * 0.04;
+  const R = Math.min(w, h) * 0.46;
+  c.clearRect(0, 0, w, h);
+
+  // aro de fondo
+  c.lineCap = 'butt';
+  c.lineWidth = R * 0.07;
+  c.strokeStyle = '#1e1e22';
+  c.beginPath(); c.arc(cx, cy, R, ANG_INI, ANG_FIN); c.stroke();
+  // zonas amarilla y roja
+  c.strokeStyle = 'rgba(255,196,0,.55)';
+  c.beginPath(); c.arc(cx, cy, R, angRpm(RPM_AMARILLO), angRpm(RPM_ROJO)); c.stroke();
+  c.strokeStyle = 'rgba(255,59,48,.8)';
+  c.beginPath(); c.arc(cx, cy, R, angRpm(RPM_ROJO), ANG_FIN); c.stroke();
+  // avance (arco verde hasta la aguja)
+  const colorAvance = rpmMostrada >= RPM_ROJO ? '#ff3b30' : rpmMostrada >= RPM_AMARILLO ? '#ffc400' : '#3ddc84';
+  c.strokeStyle = colorAvance;
+  c.lineWidth = R * 0.025;
+  c.beginPath(); c.arc(cx, cy, R * 0.9, ANG_INI, angRpm(rpmMostrada)); c.stroke();
+
+  // marcas cada 250 rpm, números cada 1000
+  c.fillStyle = '#ddd';
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.font = `600 ${R * 0.13}px system-ui,sans-serif`;
+  for (let v = 0; v <= RPM_TOPE; v += 250) {
+    const a = angRpm(v), grande = v % 1000 === 0, media = v % 500 === 0;
+    const r1 = R * (grande ? 0.74 : media ? 0.79 : 0.82), r2 = R * 0.86;
+    c.strokeStyle = v >= RPM_ROJO ? '#ff3b30' : '#bbb';
+    c.lineWidth = grande ? 3 : 1.5;
+    c.beginPath();
+    c.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    c.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
+    c.stroke();
+    if (grande) {
+      c.fillStyle = v >= RPM_ROJO ? '#ff3b30' : '#ddd';
+      c.fillText(v / 1000, cx + Math.cos(a) * R * 0.62, cy + Math.sin(a) * R * 0.62);
+    }
+  }
+  c.fillStyle = '#8e8e93';
+  c.font = `${R * 0.075}px system-ui,sans-serif`;
+  c.fillText('RPM x1000', cx, cy + R * 0.62);
+
+  // velocidad al centro
+  c.fillStyle = '#fff';
+  c.font = `700 ${R * 0.42}px system-ui,sans-serif`;
+  c.fillText(Math.round(ahora.vel), cx, cy - R * 0.02);
+  c.fillStyle = '#8e8e93';
+  c.font = `${R * 0.1}px system-ui,sans-serif`;
+  c.fillText('km/h', cx, cy + R * 0.27);
+  // rpm en número, chico
+  c.fillStyle = colorAvance;
+  c.font = `600 ${R * 0.11}px system-ui,sans-serif`;
+  c.fillText(Math.round(rpmMostrada) + ' rpm', cx, cy + R * 0.82);
+
+  // aguja: pasa por detrás de la velocidad, desde el borde del centro hasta la carátula
+  const a = angRpm(rpmMostrada);
+  c.strokeStyle = '#ff3b30';
+  c.lineCap = 'round';
+  c.lineWidth = R * 0.03;
+  c.beginPath();
+  c.moveTo(cx + Math.cos(a) * R * 0.4, cy + Math.sin(a) * R * 0.4);
+  c.lineTo(cx + Math.cos(a) * R * 0.88, cy + Math.sin(a) * R * 0.88);
+  c.stroke();
+  c.strokeStyle = 'rgba(255,59,48,.35)';
+  c.lineWidth = R * 0.008;
+  c.beginPath(); c.arc(cx, cy, R * 0.4, 0, Math.PI * 2); c.stroke();
+}
+
+// ---------- Dibujos de inclinación ----------
+function dibujarKart(cv, grados, deLado) {
+  const { c, w, h } = ajustarLienzo(cv);
+  c.clearRect(0, 0, w, h);
+  const k = Math.min(w / 260, h / 130);
+  const color = Math.abs(grados) > INCL_ALERTA ? '#ff3b30' : '#3ddc84';
+  // horizonte
+  c.strokeStyle = '#333'; c.lineWidth = 2;
+  c.beginPath(); c.moveTo(w * 0.05, h * 0.82); c.lineTo(w * 0.95, h * 0.82); c.stroke();
+  c.save();
+  c.translate(w / 2, h * 0.78);
+  c.rotate(-grados * Math.PI / 180);
+  c.scale(k, k);
+  if (deLado) {   // vista de lado: kart viendo a la derecha
+    c.fillStyle = color; c.fillRect(-100, -34, 200, 12);
+    c.fillRect(-40, -70, 30, 36);                       // piloto
+    c.fillStyle = '#ddd';
+    c.beginPath(); c.arc(-72, -12, 16, 0, 7); c.arc(72, -12, 16, 0, 7); c.fill();
+    c.fillStyle = color; c.beginPath(); c.moveTo(100, -34); c.lineTo(118, -28); c.lineTo(100, -22); c.fill();
+  } else {        // vista de atrás
+    c.fillStyle = color; c.fillRect(-80, -38, 160, 12);
+    c.fillRect(-16, -80, 32, 42);                        // piloto
+    c.fillStyle = '#ddd';
+    c.fillRect(-104, -36, 24, 36); c.fillRect(80, -36, 24, 36);
+  }
+  c.restore();
+}
+
+// ---------- Ciclo de dibujo ----------
+function cuadro() {
+  rpmMostrada += (ahora.rpm - rpmMostrada) * 0.25;
+  if (Math.abs(ahora.rpm - rpmMostrada) < 1) rpmMostrada = ahora.rpm;
+  dibujarTaco();
+  dibujarKart($('cvRoll'), ahora.roll, false);
+  dibujarKart($('cvPitch'), ahora.pitch, true);
+  requestAnimationFrame(cuadro);
+}
+
+function actualizarMaximos() {
+  if (ahora.vel > maximos.vel) { maximos.vel = ahora.vel; $('velMax').textContent = Math.round(ahora.vel); }
+  if (ahora.rpm > maximos.rpm) { maximos.rpm = ahora.rpm; $('rpmMax').textContent = Math.round(ahora.rpm); }
+  if (Math.abs(ahora.roll) > maximos.roll) { maximos.roll = Math.abs(ahora.roll); $('rollMax').textContent = maximos.roll.toFixed(0) + '°'; }
+  if (Math.abs(ahora.pitch) > maximos.pitch) { maximos.pitch = Math.abs(ahora.pitch); $('pitchMax').textContent = maximos.pitch.toFixed(0) + '°'; }
+}
 
 // ---------- Velocidad con el GPS del teléfono ----------
 let fixAnterior = null;
 function distanciaM(a, b) {
   const R = 6371000, r = Math.PI / 180;
   const dLat = (b.latitude - a.latitude) * r, dLon = (b.longitude - a.longitude) * r;
-  const h = Math.sin(dLat / 2) ** 2 +
-            Math.cos(a.latitude * r) * Math.cos(b.latitude * r) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(h));
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.latitude * r) * Math.cos(b.latitude * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
 }
 function alPosicion(p) {
-  let ms = p.coords.speed;                       // m/s, puede venir vacío
-  if (ms == null && fixAnterior) {               // respaldo: distancia / tiempo
+  let ms = p.coords.speed;
+  if (ms == null && fixAnterior) {
     const dt = (p.timestamp - fixAnterior.timestamp) / 1000;
     if (dt > 0) ms = distanciaM(fixAnterior.coords, p.coords) / dt;
   }
   fixAnterior = p;
   let kmh = (ms || 0) * 3.6;
-  if (kmh < 2) kmh = 0;                          // ruido estando parado
-  $('vel').textContent = kmh.toFixed(0);
-  if (kmh > velMax) { velMax = kmh; $('velMax').textContent = velMax.toFixed(0); }
+  if (kmh < 2) kmh = 0;
+  ahora.vel = kmh;
+  ahora.lat = p.coords.latitude; ahora.lon = p.coords.longitude; ahora.prec = p.coords.accuracy;
+  actualizarMaximos();
   $('ptGps').classList.add('ok');
   $('txtGps').textContent = '±' + Math.round(p.coords.accuracy) + ' m';
 }
@@ -127,65 +269,22 @@ function errorGps(e) {
   $('txtGps').textContent = e.code === 1 ? 'sin permiso' : 'sin señal';
 }
 if ('geolocation' in navigator) {
-  navigator.geolocation.watchPosition(alPosicion, errorGps,
-    { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
+  navigator.geolocation.watchPosition(alPosicion, errorGps, { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
 } else {
   $('txtGps').textContent = 'no disponible';
 }
 
-// ---------- Dibujos de inclinación ----------
-function dibujarKart(cv, grados, deLado) {
-  const c = cv.getContext('2d'), w = cv.width, h = cv.height;
-  c.clearRect(0, 0, w, h);
-  c.strokeStyle = '#333'; c.lineWidth = 2;
-  c.beginPath(); c.moveTo(10, h - 20); c.lineTo(w - 10, h - 20); c.stroke();   // piso
-  c.save();
-  c.translate(w / 2, h - 30);
-  c.rotate(-grados * Math.PI / 180);
-  const color = Math.abs(grados) > INCL_ALERTA ? '#ff3b30' : '#3ddc84';
-  c.fillStyle = color;
-  if (deLado) {          // vista de lado: chasis largo y dos ruedas
-    c.fillRect(-110, -38, 220, 14);
-    c.fillStyle = '#ddd';
-    c.beginPath(); c.arc(-80, -12, 16, 0, 7); c.arc(80, -12, 16, 0, 7); c.fill();
-    c.fillStyle = color; c.fillRect(-20, -70, 30, 34);                        // piloto
-  } else {               // vista de atrás: chasis ancho y dos ruedas
-    c.fillRect(-90, -40, 180, 14);
-    c.fillStyle = '#ddd';
-    c.fillRect(-110, -36, 26, 36); c.fillRect(84, -36, 26, 36);
-    c.fillStyle = color; c.fillRect(-18, -80, 36, 42);                        // piloto
-  }
-  c.restore();
-}
-
-function mostrarInclinacion(roll, pitch) {
-  $('roll').textContent = roll.toFixed(0) + '°';
-  $('pitch').textContent = pitch.toFixed(0) + '°';
-  dibujarKart($('cvRoll'), roll, false);
-  dibujarKart($('cvPitch'), pitch, true);
-  if (Math.abs(roll) > rollMax) { rollMax = Math.abs(roll); $('rollMax').textContent = rollMax.toFixed(0) + '°'; }
-}
-
-function mostrarRpm(rpm) {
-  $('rpm').textContent = rpm;
-  const barra = $('rpmBarra');
-  barra.style.width = Math.min(100, rpm / RPM_TOPE * 100) + '%';
-  barra.style.background = rpm >= RPM_ROJO ? 'var(--rojo)' : rpm >= RPM_AMARILLO ? 'var(--amarillo)' : 'var(--verde)';
-  if (rpm > rpmMax) { rpmMax = rpm; $('rpmMax').textContent = rpmMax; }
-}
-
 // ---------- Bluetooth con el ESP32 ----------
 let dispositivo = null;
-
 function alDato(e) {
   const txt = new TextDecoder().decode(e.target.value);   // "rpm,roll,pitch,mpuOk"
   const [rpm, roll, pitch, mpu] = txt.split(',').map(Number);
   if (!Number.isFinite(rpm)) return;
-  mostrarRpm(rpm);
-  if (mpu === 1) mostrarInclinacion(roll, pitch);
-  $('txtBle').textContent = mpu === 1 ? 'kart conectado' : 'kart conectado · MPU no detectado';
+  ahora.rpm = rpm;
+  if (mpu === 1) { ahora.roll = roll; ahora.pitch = pitch; }
+  actualizarMaximos();
+  $('txtBle').textContent = mpu === 1 ? 'kart conectado' : 'kart conectado · sin MPU';
 }
-
 async function conectarGatt() {
   const servidor = await dispositivo.gatt.connect();
   const servicio = await servidor.getPrimaryService(UUID_SERVICIO);
@@ -196,10 +295,10 @@ async function conectarGatt() {
   $('txtBle').textContent = 'kart conectado';
   $('btnConectar').textContent = 'Conectado';
 }
-
 async function reconectar() {
   $('ptBle').classList.remove('ok');
   $('txtBle').textContent = 'reconectando...';
+  ahora.rpm = 0;
   for (let i = 0; i < 10; i++) {
     try { await conectarGatt(); return; }
     catch (e) { await new Promise(r => setTimeout(r, 2000)); }
@@ -207,21 +306,84 @@ async function reconectar() {
   $('txtBle').textContent = 'kart desconectado';
   $('btnConectar').textContent = 'Conectar kart';
 }
-
 $('btnConectar').addEventListener('click', async () => {
   pedirPantallaEncendida();
-  if (!navigator.bluetooth) {
-    $('txtBle').textContent = 'abre esta página en Chrome';
-    return;
-  }
+  if (!navigator.bluetooth) { $('txtBle').textContent = 'abre esto en Chrome'; return; }
   try {
-    dispositivo = await navigator.bluetooth.requestDevice({
-      filters: [{ name: 'GoKart' }], optionalServices: [UUID_SERVICIO] });
+    dispositivo = await navigator.bluetooth.requestDevice({ filters: [{ name: 'GoKart' }], optionalServices: [UUID_SERVICIO] });
     dispositivo.addEventListener('gattserverdisconnected', reconectar);
     await conectarGatt();
   } catch (e) {
-    $('txtBle').textContent = 'no se conectó: ' + e.message;
+    $('txtBle').textContent = 'no se conectó';
   }
+});
+
+// ---------- Grabar y exportar a Excel ----------
+const CLAVE_GUARDADO = 'gokart-grabacion';
+let filas = JSON.parse(localStorage.getItem(CLAVE_GUARDADO) || '[]');
+let grabando = false, inicioGrab = 0, temporizador = null;
+
+function textoGrab() {
+  const seg = filas.length / MUESTRAS_SEG;
+  const mm = Math.floor(seg / 60), ss = Math.floor(seg % 60).toString().padStart(2, '0');
+  $('txtGrab').textContent = filas.length ? `${grabando ? 'grabando' : 'grabado'} ${mm}:${ss}` : 'sin grabar';
+}
+
+function tomarMuestra() {
+  const t = new Date();
+  filas.push([
+    t.toLocaleDateString('es-MX'), t.toLocaleTimeString('es-MX', { hour12: false }) + '.' + String(t.getMilliseconds()).padStart(3, '0'),
+    ((Date.now() - inicioGrab) / 1000).toFixed(1),
+    ahora.vel.toFixed(1), Math.round(ahora.rpm), ahora.roll.toFixed(1), ahora.pitch.toFixed(1),
+    ahora.lat == null ? '' : ahora.lat.toFixed(6), ahora.lon == null ? '' : ahora.lon.toFixed(6),
+    ahora.prec == null ? '' : Math.round(ahora.prec)
+  ]);
+  if (filas.length % (MUESTRAS_SEG * 5) === 0) localStorage.setItem(CLAVE_GUARDADO, JSON.stringify(filas)); // respaldo cada 5 s
+  textoGrab();
+}
+
+$('btnGrabar').addEventListener('click', () => {
+  pedirPantallaEncendida();
+  if (!grabando) {
+    if (filas.length && !confirmarNueva()) return;
+    filas = [];
+    inicioGrab = Date.now();
+    grabando = true;
+    temporizador = setInterval(tomarMuestra, 1000 / MUESTRAS_SEG);
+    $('btnGrabar').textContent = 'Detener';
+    $('btnGrabar').classList.add('grabando');
+  } else {
+    grabando = false;
+    clearInterval(temporizador);
+    localStorage.setItem(CLAVE_GUARDADO, JSON.stringify(filas));
+    $('btnGrabar').textContent = 'Grabar';
+    $('btnGrabar').classList.remove('grabando');
+  }
+  textoGrab();
+});
+
+// Evita borrar una grabación sin descargar: el primer toque avisa, el segundo confirma.
+let avisoNueva = 0;
+function confirmarNueva() {
+  if (Date.now() - avisoNueva < 4000) return true;
+  avisoNueva = Date.now();
+  $('txtGrab').textContent = 'toca Grabar otra vez para empezar una nueva';
+  return false;
+}
+
+$('btnExcel').addEventListener('click', () => {
+  if (!filas.length) { $('txtGrab').textContent = 'no hay datos grabados'; return; }
+  const encabezado = ['Fecha', 'Hora', 'Segundo', 'Velocidad (km/h)', 'RPM', 'Inclinación lateral (°)',
+                      'Inclinación frontal (°)', 'Latitud', 'Longitud', 'Precisión GPS (m)'];
+  const csv = [encabezado, ...filas].map(f => f.map(v => /[",;\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(',')).join('\r\n');
+  const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });   // ﻿: Excel lee bien los acentos
+  const t = new Date(), dos = n => String(n).padStart(2, '0');
+  const nombre = `gokart_${t.getFullYear()}-${dos(t.getMonth() + 1)}-${dos(t.getDate())}_${dos(t.getHours())}${dos(t.getMinutes())}.csv`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nombre;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 });
 
 // ---------- Pantalla siempre encendida ----------
@@ -234,11 +396,31 @@ document.addEventListener('visibilitychange', () => {
 });
 
 $('btnBorrar').addEventListener('click', () => {
-  velMax = rpmMax = rollMax = 0;
-  $('velMax').textContent = '0'; $('rpmMax').textContent = '0'; $('rollMax').textContent = '0°';
+  maximos.vel = maximos.rpm = maximos.roll = maximos.pitch = 0;
+  $('velMax').textContent = '0'; $('rpmMax').textContent = '0';
+  $('rollMax').textContent = '0°'; $('pitchMax').textContent = '0°';
 });
 
-mostrarInclinacion(0, 0);
+// ---------- Arranque ----------
+textoGrab();
+requestAnimationFrame(cuadro);
+setInterval(() => {   // números de ángulos (más tranquilos que el dibujo)
+  $('roll').textContent = ahora.roll.toFixed(0) + '°';
+  $('pitch').textContent = ahora.pitch.toFixed(0) + '°';
+}, 150);
+
+// Modo demostración: abre la página con ?demo para ver el tablero moviéndose sin el kart.
+if (location.search.includes('demo')) {
+  let t = 0;
+  setInterval(() => {
+    t += 0.05;
+    ahora.rpm = 1700 + 1900 * (0.5 + 0.5 * Math.sin(t));
+    ahora.vel = 8 + 30 * (0.5 + 0.5 * Math.sin(t - 0.6));
+    ahora.roll = 12 * Math.sin(t * 1.7);
+    ahora.pitch = 4 * Math.sin(t * 0.9);
+    actualizarMaximos();
+  }, 100);
+}
 
 // ---------- App instalable ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
