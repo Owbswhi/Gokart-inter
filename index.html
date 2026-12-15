@@ -35,13 +35,10 @@
   #mitadTaco { justify-content:center; align-items:center; }
   #taco { width:100%; height:100%; display:block; }
 
-  #mitadAngulos { gap:8px; }
-  .angulo { flex:1; display:flex; align-items:center; background:var(--fondo); border-radius:18px; padding:6px 12px; min-height:0; }
-  .angulo canvas { flex:1.3; height:100%; min-width:0; display:block; }
-  .angulo .datos { flex:1; text-align:center; }
-  .etiqueta { font-size:12px; color:var(--gris); letter-spacing:.06em; text-transform:uppercase; }
-  .grados { font-size:min(11vw,11vh); font-weight:700; font-variant-numeric:tabular-nums; line-height:1.1; }
-  .max { font-size:12px; color:var(--gris); }
+  #mitadAngulos { justify-content:center; align-items:center; }
+  #horizonte { width:100%; flex:1; min-height:0; display:block; }
+  .maxAng { display:flex; gap:24px; font-size:13px; color:var(--gris); padding-top:4px; }
+  .maxAng b { color:#fff; font-variant-numeric:tabular-nums; }
 
   footer { display:flex; justify-content:space-around; align-items:center; padding:4px 10px 10px; font-size:13px; color:var(--gris); }
   footer b { color:#fff; font-size:16px; font-variant-numeric:tabular-nums; }
@@ -69,21 +66,10 @@
   </section>
 
   <section class="mitad" id="mitadAngulos">
-    <div class="angulo">
-      <canvas id="cvRoll"></canvas>
-      <div class="datos">
-        <div class="etiqueta">Lateral</div>
-        <div class="grados" id="roll">0°</div>
-        <div class="max">máx <span id="rollMax">0°</span></div>
-      </div>
-    </div>
-    <div class="angulo">
-      <canvas id="cvPitch"></canvas>
-      <div class="datos">
-        <div class="etiqueta">Frontal</div>
-        <div class="grados" id="pitch">0°</div>
-        <div class="max">máx <span id="pitchMax">0°</span></div>
-      </div>
+    <canvas id="horizonte"></canvas>
+    <div class="maxAng">
+      <span>Lateral máx <b id="rollMax">0°</b></span>
+      <span>Frontal máx <b id="pitchMax">0°</b></span>
     </div>
   </section>
 </main>
@@ -99,8 +85,8 @@
 // ---------- Ajustes ----------
 const UUID_SERVICIO = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 const UUID_DATOS    = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
-const RPM_TOPE      = 5000;   // final de la carátula
-const RPM_AMARILLO  = 3200;   // los clones GX traen gobernador cerca de 3600
+const RPM_TOPE      = 4500;   // final de la carátula (clon GX: gobernador ~3600, máx ~4000)
+const RPM_AMARILLO  = 3400;
 const RPM_ROJO      = 3800;
 const INCL_ALERTA   = 20;     // grados: el dibujo se pone rojo arriba de esto
 const MUESTRAS_SEG  = 5;      // filas por segundo al grabar
@@ -153,7 +139,7 @@ function dibujarTaco() {
   c.textAlign = 'center'; c.textBaseline = 'middle';
   c.font = `600 ${R * 0.13}px system-ui,sans-serif`;
   for (let v = 0; v <= RPM_TOPE; v += 250) {
-    const a = angRpm(v), grande = v % 1000 === 0, media = v % 500 === 0;
+    const a = angRpm(v), grande = v % 500 === 0, media = false;
     const r1 = R * (grande ? 0.74 : media ? 0.79 : 0.82), r2 = R * 0.86;
     c.strokeStyle = v >= RPM_ROJO ? '#ff3b30' : '#bbb';
     c.lineWidth = grande ? 3 : 1.5;
@@ -163,12 +149,12 @@ function dibujarTaco() {
     c.stroke();
     if (grande) {
       c.fillStyle = v >= RPM_ROJO ? '#ff3b30' : '#ddd';
-      c.fillText(v / 1000, cx + Math.cos(a) * R * 0.62, cy + Math.sin(a) * R * 0.62);
+      c.fillText(v / 100, cx + Math.cos(a) * R * 0.62, cy + Math.sin(a) * R * 0.62);
     }
   }
   c.fillStyle = '#8e8e93';
   c.font = `${R * 0.075}px system-ui,sans-serif`;
-  c.fillText('RPM x1000', cx, cy + R * 0.62);
+  c.fillText('RPM x100', cx, cy + R * 0.62);
 
   // velocidad al centro
   c.fillStyle = '#fff';
@@ -197,31 +183,77 @@ function dibujarTaco() {
 }
 
 // ---------- Dibujos de inclinación ----------
-function dibujarKart(cv, grados, deLado) {
-  const { c, w, h } = ajustarLienzo(cv);
+function dibujarHorizonte() {
+  const { c, w, h } = ajustarLienzo($('horizonte'));
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.47;
+  const roll = ahora.roll, pitch = Math.max(-30, Math.min(30, ahora.pitch));
+  const alerta = Math.abs(ahora.roll) > INCL_ALERTA || Math.abs(ahora.pitch) > INCL_ALERTA;
+  const colorKart = alerta ? '#ff3b30' : '#3ddc84';
+  const pxGrado = R / 40;                      // 40° de cabeceo = un radio
   c.clearRect(0, 0, w, h);
-  const k = Math.min(w / 260, h / 130);
-  const color = Math.abs(grados) > INCL_ALERTA ? '#ff3b30' : '#3ddc84';
-  // horizonte
-  c.strokeStyle = '#333'; c.lineWidth = 2;
-  c.beginPath(); c.moveTo(w * 0.05, h * 0.82); c.lineTo(w * 0.95, h * 0.82); c.stroke();
+
+  // Cielo y tierra: el horizonte sube o baja con la inclinación frontal
   c.save();
-  c.translate(w / 2, h * 0.78);
-  c.rotate(-grados * Math.PI / 180);
-  c.scale(k, k);
-  if (deLado) {   // vista de lado: kart viendo a la derecha
-    c.fillStyle = color; c.fillRect(-100, -34, 200, 12);
-    c.fillRect(-40, -70, 30, 36);                       // piloto
-    c.fillStyle = '#ddd';
-    c.beginPath(); c.arc(-72, -12, 16, 0, 7); c.arc(72, -12, 16, 0, 7); c.fill();
-    c.fillStyle = color; c.beginPath(); c.moveTo(100, -34); c.lineTo(118, -28); c.lineTo(100, -22); c.fill();
-  } else {        // vista de atrás
-    c.fillStyle = color; c.fillRect(-80, -38, 160, 12);
-    c.fillRect(-16, -80, 32, 42);                        // piloto
-    c.fillStyle = '#ddd';
-    c.fillRect(-104, -36, 24, 36); c.fillRect(80, -36, 24, 36);
+  c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.clip();
+  c.translate(cx, cy + pitch * pxGrado);
+  c.fillStyle = '#1f5fa8'; c.fillRect(-2 * R, -3 * R, 4 * R, 3 * R);
+  c.fillStyle = '#7a5230'; c.fillRect(-2 * R, 0, 4 * R, 3 * R);
+  c.strokeStyle = '#fff'; c.lineWidth = 2;
+  c.beginPath(); c.moveTo(-R, 0); c.lineTo(R, 0); c.stroke();
+  c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.font = `${R * 0.07}px system-ui,sans-serif`;
+  c.lineWidth = 1.5;
+  for (let g = -30; g <= 30; g += 10) {        // escalera cada 10°
+    if (!g) continue;
+    const y = -g * pxGrado, l = R * (Math.abs(g) % 20 ? 0.12 : 0.22);
+    c.beginPath(); c.moveTo(-l, y); c.lineTo(l, y); c.stroke();
+    c.fillText(Math.abs(g), l + R * 0.08, y);
   }
   c.restore();
+
+  // Escala de inclinación lateral en la parte de arriba
+  c.strokeStyle = '#fff'; c.lineWidth = 2;
+  for (const g of [-45, -30, -20, -10, 0, 10, 20, 30, 45]) {
+    const a = (-90 + g) * Math.PI / 180, r1 = R * (g % 30 === 0 || Math.abs(g) === 45 ? 0.84 : 0.89);
+    c.beginPath();
+    c.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    c.lineTo(cx + Math.cos(a) * R * 0.97, cy + Math.sin(a) * R * 0.97);
+    c.stroke();
+  }
+
+  // Gokart (visto de atrás) que se inclina con el ángulo lateral
+  c.save();
+  c.translate(cx, cy);
+  c.rotate(-roll * Math.PI / 180);
+  const k = R / 150;
+  c.scale(k, k);
+  c.fillStyle = colorKart;
+  c.beginPath(); c.moveTo(0, -146); c.lineTo(-9, -128); c.lineTo(9, -128); c.fill();   // puntero de la escala
+  c.fillStyle = '#111';
+  c.fillRect(-82, -6, 164, 16);                                // sombra del chasis
+  c.fillStyle = colorKart;
+  c.fillRect(-78, -4, 156, 12);                                // chasis
+  c.fillRect(-16, -46, 32, 42);                                // piloto
+  c.beginPath(); c.arc(0, -56, 13, 0, 7); c.fill();            // casco
+  c.fillStyle = '#e8e8e8';
+  c.fillRect(-104, -10, 24, 34); c.fillRect(80, -10, 24, 34);  // llantas
+  c.restore();
+
+  // Aro
+  c.strokeStyle = '#444'; c.lineWidth = R * 0.04;
+  c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.stroke();
+
+  // Ángulos en texto
+  const etiqueta = (txt, y, tam, color) => {
+    c.font = `700 ${tam}px system-ui,sans-serif`;
+    const ancho = c.measureText(txt).width + tam * 0.6;
+    c.fillStyle = 'rgba(0,0,0,.55)';
+    c.fillRect(cx - ancho / 2, y - tam * 0.62, ancho, tam * 1.24);
+    c.fillStyle = color; c.fillText(txt, cx, y);
+  };
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  etiqueta(`${Math.abs(ahora.roll).toFixed(0)}° ${ahora.roll > 0.5 ? '◀' : ahora.roll < -0.5 ? '▶' : ''}`.trim(), cy + R * 0.42, R * 0.2, alerta ? '#ff3b30' : '#fff');
+  etiqueta(`frontal ${ahora.pitch > 0 ? '+' : ''}${ahora.pitch.toFixed(0)}°`, cy + R * 0.66, R * 0.09, '#ddd');
 }
 
 // ---------- Ciclo de dibujo ----------
@@ -229,8 +261,7 @@ function cuadro() {
   rpmMostrada += (ahora.rpm - rpmMostrada) * 0.25;
   if (Math.abs(ahora.rpm - rpmMostrada) < 1) rpmMostrada = ahora.rpm;
   dibujarTaco();
-  dibujarKart($('cvRoll'), ahora.roll, false);
-  dibujarKart($('cvPitch'), ahora.pitch, true);
+  dibujarHorizonte();
   requestAnimationFrame(cuadro);
 }
 
@@ -404,10 +435,6 @@ $('btnBorrar').addEventListener('click', () => {
 // ---------- Arranque ----------
 textoGrab();
 requestAnimationFrame(cuadro);
-setInterval(() => {   // números de ángulos (más tranquilos que el dibujo)
-  $('roll').textContent = ahora.roll.toFixed(0) + '°';
-  $('pitch').textContent = ahora.pitch.toFixed(0) + '°';
-}, 150);
 
 // Modo demostración: abre la página con ?demo para ver el tablero moviéndose sin el kart.
 if (location.search.includes('demo')) {

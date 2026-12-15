@@ -1,5 +1,5 @@
 // Service worker: guarda la página para que abra aunque no haya internet en la pista.
-const CACHE = 'gokart-v2';
+const CACHE = 'gokart-v3';
 const ARCHIVOS = ['./', './index.html', './manifest.json', './icono-192.png', './icono-512.png'];
 
 self.addEventListener('install', e => {
